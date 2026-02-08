@@ -25,8 +25,6 @@ core がそれらを内包すると、拡張性が落ち、運用ごとの分岐
 
 - **実行順序**: core の前提チェック → custom validators → （任意）全体監査 Validate
 - **副作用禁止**: validators は Graph を mutate しない
-- **フェーズ**: validators は PreApply / PostApply を宣言して実行される
-- **結果型**: Reject / Warn / RepairPlan を返せる形にする（Valid bool だけにしない）
 
 ---
 
@@ -35,7 +33,7 @@ core がそれらを内包すると、拡張性が落ち、運用ごとの分岐
 - テナント／製品ごとにルールが異なるため core で固定できない
 - core を薄く保つことで変更影響を最小化
 - API 層でルールを組み合わせ、順序や厳格性を制御できる
-- フェーズと副作用制限を定めることで、検証の責務が分離される
+- 副作用制限を定めることで、検証の責務が分離される
 
 ---
 
@@ -67,30 +65,8 @@ if !result.Valid {
 ## Validator Contract (minimal)
 
 ```
-type Phase int
-const (
-    PreApply Phase = iota
-    PostApply
-)
-
-type ValidationOutcome int
-const (
-    Reject ValidationOutcome = iota
-    Warn
-    Accept
-)
-
-type ValidationContext struct {
-    Phase      Phase
-    Event      Event
-    Graph      *Graph     // before or after (by Phase)
-    PreImpact  *ImpactResult
-}
-
-type ValidationResult struct {
-    Outcome     ValidationOutcome
-    Diagnostics []Diagnostic
-    RepairPlan  *RepairPlan // optional
+type Validator interface {
+    ValidateEvent(ctx context.Context, g *Graph, e Event) []ValidationError
 }
 ```
 

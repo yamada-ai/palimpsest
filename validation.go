@@ -25,6 +25,7 @@ type ValidationResult struct {
 }
 
 // Validator provides extension hooks for custom validation rules.
+// Validators must not mutate the graph.
 type Validator interface {
 	ValidateEvent(ctx context.Context, g *Graph, e Event) []ValidationError
 }
@@ -158,11 +159,10 @@ func ValidateEvent(ctx context.Context, g *Graph, e Event) *ValidationResult {
 	return ValidateEventWith(ctx, g, e, nil)
 }
 
-// ValidateEventWith validates a single event with optional custom validators.
+// validateCore performs core pre-apply checks.
 // 1) イベント固有の前提チェック
 // 2) 重要イベントのみ局所の不変条件（ValidateSeeds）も併用
-// 3) 追加ルールは validators で拡張（nil/空でもOK）
-func ValidateEventWith(ctx context.Context, g *Graph, e Event, validators []Validator) *ValidationResult {
+func validateCore(ctx context.Context, g *Graph, e Event) *ValidationResult {
 	result := &ValidationResult{
 		Valid:    true,
 		Errors:   make([]ValidationError, 0),
@@ -302,7 +302,23 @@ func ValidateEventWith(ctx context.Context, g *Graph, e Event, validators []Vali
 		}
 	}
 
-	// Custom validators
+	return result
+}
+
+// ValidateEventWith validates a single event with optional custom validators.
+// 1) coreの前提チェック
+// 2) custom validators（nil/空でもOK）
+// Validators must not mutate the graph.
+func ValidateEventWith(ctx context.Context, g *Graph, e Event, validators []Validator) *ValidationResult {
+	result := validateCore(ctx, g, e)
+	if result.Cancelled || !result.Valid {
+		return result
+	}
+
+	if len(validators) == 0 {
+		return result
+	}
+
 	for _, v := range validators {
 		// Respect cancellation between validators.
 		select {

@@ -115,6 +115,6 @@ func TestValidateEventWithCustomValidators(t *testing.T) {
 		t.Fatalf("expected validation to fail with custom validator")
 	}
 	if len(res.Errors) == 0 || res.Errors[0].Type != "custom_rule" {
-		t.Fatalf("expected custom validation error")
+		t.Fatalf("expected custom validation diagnostic")
 	}
 }
