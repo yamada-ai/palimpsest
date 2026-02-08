@@ -35,6 +35,7 @@ go run ./cmd/visualize -mode bench -bench-nodes 50000 -bench-edges 150000
 ```
 
 ベンチ結果は `docs/benchmarks.md` に集約。
+expr の使い方は `packages/expr/README.md` を参照。
 
 ## Sandbox / Speculative（利用例）
 
@@ -68,6 +69,14 @@ Impact: 7 nodes affected
   - expr:calc_tax: impacted via: field:order.tax_rate → expr:calc_tax
   - field:order.tax: impacted via: field:order.tax_rate → expr:calc_tax → field:order.tax
   ...
+```
+
+### Expr E2E（解析→依存辺→Impact）
+
+```
+=== Expr E2E Demo ===
+Impact: 3 nodes affected
+Why field:out? impacted via: field:a → expr:calc → field:out
 ```
 
 ---
@@ -130,7 +139,8 @@ palimpsest/
     │   ├── 0005-delta-based-apply-and-rollback.md
     │   ├── 0006-immutable-snapshot-and-tail-replay.md
     │   ├── 0007-lazy-evidence.md
-    │   └── 0008-expression-front-end.md
+    │   ├── 0008-expression-front-end.md
+    │   └── 0009-custom-validation.md
     ├── benchmarks.md              # ベンチ結果
     ├── roadmap.md                  # 実装順・進捗
     ├── specs/
