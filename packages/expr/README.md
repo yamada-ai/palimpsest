@@ -197,6 +197,25 @@ type ValueResolver interface {
 
 ---
 
+## Registry（API層向け統合）
+
+未解決参照をインデックスし、該当ノード追加時に再コンパイルするための薄いレジストリ。
+
+```go
+reg := expr.NewRegistry(resolver)
+rec := reg.Register("expr:calc_total", "field:order.total", `SUM($field:order.subtotal, $field:order.discount)`)
+
+// 参照が未解決なら Unresolved に入る
+_ = rec.Summary.Unresolved
+
+// NodeAdded(field:order.discount) のタイミングで再コンパイル
+reg.RecompileByRef("field:order.discount")
+```
+
+`RecompileByRef` のキーは `namespace:path` 形式（`$field:order.discount` と同じ表現）。
+
+---
+
 ## Diagnostic（エラー情報）
 
 解析中に発生したエラー・警告は `Diagnostic` として返される。
