@@ -36,8 +36,29 @@ func buildBenchLog(nodes, edges int) *EventLog {
 
 func buildDenseLog(nodes int, ratio int) *EventLog {
 	// Edge density: edges = nodes * ratio.
+	// Max unique edges is nodes*(nodes-1); current ratios stay below this.
 	edges := nodes * ratio
-	return buildBenchLog(nodes, edges)
+	log := NewEventLog()
+	for i := 0; i < nodes; i++ {
+		id := NodeID(fmt.Sprintf("n:%d", i))
+		log.Append(Event{Type: EventNodeAdded, NodeID: id, NodeType: NodeField})
+	}
+	seen := make(map[edgeKey]struct{}, edges)
+	added := 0
+	for from := 0; from < nodes && added < edges; from++ {
+		for offset := 1; offset < nodes && added < edges; offset++ {
+			to := (from + offset) % nodes
+			edge := Edge{From: NodeID(fmt.Sprintf("n:%d", from)), To: NodeID(fmt.Sprintf("n:%d", to)), Label: LabelUses}
+			key := edgeKeyOf(edge)
+			if _, ok := seen[key]; ok {
+				continue
+			}
+			seen[key] = struct{}{}
+			log.Append(Event{Type: EventEdgeAdded, FromNode: edge.From, ToNode: edge.To, Label: edge.Label})
+			added++
+		}
+	}
+	return log
 }
 
 func buildRelationMixLog(nodes int, relEvery int) *EventLog {
@@ -50,18 +71,22 @@ func buildRelationMixLog(nodes int, relEvery int) *EventLog {
 		}
 		log.Append(Event{Type: EventNodeAdded, NodeID: id, NodeType: nodeType})
 	}
-	// Relation nodes act as intermediates to create realistic traversal costs.
-	prev := NodeID("n:0")
-	for i := 1; i < nodes; i++ {
+	// Relation nodes act as intermediates between non-relation nodes.
+	for i := 0; i < nodes-1; i++ {
 		cur := NodeID(fmt.Sprintf("n:%d", i))
+		next := NodeID(fmt.Sprintf("n:%d", i+1))
 		label := LabelUses
-		log.Append(Event{
-			Type:     EventEdgeAdded,
-			FromNode: prev,
-			ToNode:   cur,
-			Label:    label,
-		})
-		prev = cur
+
+		// If next is a relation node, link through it to the following node.
+		if relEvery > 0 && (i+1)%relEvery == 0 && i+2 < nodes {
+			log.Append(Event{Type: EventEdgeAdded, FromNode: cur, ToNode: next, Label: label})
+			skip := NodeID(fmt.Sprintf("n:%d", i+2))
+			log.Append(Event{Type: EventEdgeAdded, FromNode: next, ToNode: skip, Label: label})
+			i++ // skip the relation node as we've already linked through it
+			continue
+		}
+
+		log.Append(Event{Type: EventEdgeAdded, FromNode: cur, ToNode: next, Label: label})
 	}
 	return log
 }
@@ -243,7 +268,26 @@ func BenchmarkSimulateEvent(b *testing.B) {
 			b.ReportAllocs()
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
-				_ = SimulateEvent(ctx, g, event)
+				if res := SimulateEvent(ctx, g, event); res.Error != nil {
+					b.Fatalf("simulate error: %v", res.Error)
+				}
+			}
+		})
+	}
+}
+
+func BenchmarkSimulateEventV2(b *testing.B) {
+	ctx := context.Background()
+	for _, spec := range benchSpecs {
+		spec := spec
+		b.Run(spec.name, func(b *testing.B) {
+			log := buildBenchLog(spec.nodes, spec.edges)
+			g := ReplayLatest(log)
+			event := Event{Type: EventAttrUpdated, NodeID: NodeID("n:42"), Attrs: Attrs{"touched": VBool(true)}}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				_ = SimulateEventV2(ctx, g, event)
 			}
 		})
 	}
@@ -279,7 +323,50 @@ func BenchmarkSimulateTx(b *testing.B) {
 						for j := range events {
 							events[j].NodeID = nodeIDs[(start+j)%len(nodeIDs)]
 						}
-						_ = SimulateTx(ctx, g, events)
+						if res := SimulateTx(ctx, g, events); res.Error != nil {
+							b.Fatalf("simulate tx error: %v", res.Error)
+						}
+					}
+				})
+			}
+		})
+	}
+}
+
+func BenchmarkSimulateTxV2(b *testing.B) {
+	ctx := context.Background()
+	txSizes := []int{1, 10, 100}
+	for _, spec := range benchSpecs {
+		spec := spec
+		b.Run(spec.name, func(b *testing.B) {
+			nodeIDs := make([]NodeID, 0, spec.nodes)
+			for i := 0; i < spec.nodes; i++ {
+				nodeIDs = append(nodeIDs, NodeID(fmt.Sprintf("n:%d", i)))
+			}
+			for _, size := range txSizes {
+				size := size
+				b.Run(fmt.Sprintf("Tx%d", size), func(b *testing.B) {
+					log := buildBenchLog(spec.nodes, spec.edges)
+					g := ReplayLatest(log)
+					events := make([]Event, 0, size)
+					for i := 0; i < size; i++ {
+						events = append(events, Event{
+							Type:   EventAttrUpdated,
+							NodeID: nodeIDs[i%len(nodeIDs)],
+							Attrs:  Attrs{"touched": VBool(true)},
+						})
+					}
+					b.ReportAllocs()
+					b.ResetTimer()
+					for i := 0; i < b.N; i++ {
+						start := i % len(nodeIDs)
+						for j := range events {
+							events[j].NodeID = nodeIDs[(start+j)%len(nodeIDs)]
+						}
+						res := SimulateTxV2(ctx, g, events)
+						if res.PreValidate == nil || !res.PreValidate.Valid {
+							b.Fatalf("simulate tx v2 invalid")
+						}
 					}
 				})
 			}
