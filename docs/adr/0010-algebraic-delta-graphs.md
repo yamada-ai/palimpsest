@@ -28,19 +28,21 @@ Delta は「変更集合」ではなく、**型の整合が取れた写像の束
 Delta = {
   A: NodeID ↦ NodeSnapshot        // added_nodes
   R: Set<NodeID>                  // removed_nodes
+  ER: Set<NodeID>                 // edge-removed tombstone
   E+: Set<Edge>                   // added_edges
   E-: Set<Edge>                   // removed_edges
   U: NodeID ↦ AttrPatch           // updated_attrs (既存ノード用)
 }
 
 NodeSnapshot = { Type: NodeType, Attrs: Attrs }
-AttrPatch    = Map<AttrKey, Value | ⊥>   // ⊥ は「削除」を表す
+AttrPatch    = Map<AttrKey, Value | ⊥>   // ⊥ は「削除」を表す（LWWで優先）
 ```
 
 **重要な契約**
 - `A` と `R` は同一 NodeID を同時に持たない（合成時に後勝ちで解決）
 - `U` は「既存ノードへの差分」専用で、**新規ノードの初期 Attrs は A に入れる**
 - `E+` / `E-` は Edge の集合（(from,to,label) の完全一致）
+- `ER` は「再追加ノードの旧エッジを復活させない」ための tombstone
 
 ---
 
@@ -54,24 +56,26 @@ AttrPatch    = Map<AttrKey, Value | ⊥>   // ⊥ は「削除」を表す
 ```
 A = (A1 patched by U2) \ R2 ⊕ A2
 R = (R1 \ dom(A2)) ∪ R2
+ER = (ER1 \ dom(A2)) ∪ (R1 ∩ dom(A2)) ∪ ER2
 ```
 
 - `patched by U2` は「新規追加ノードへの更新は A 側に吸収」
 - `A1 \ R2` は「後段で削除されたノードを追加として残さない」
 - `⊕` は map の後勝ち merge
 - `R1 \ dom(A2)` は「後段で再追加されたノードは削除から外れる」
+- `ER` は「再追加で R から外れたノードの **旧エッジが復活しない**」ための tombstone
 
 #### エッジ
 
 ```
-E+ = ((E1+ \ E2-) \ incident_Δ(R2)) ∪ E2+
+E+ = ((E1+ \ E2-) \ incident_Δ(R2 ∪ ER2)) ∪ E2+
 E- = ((E1- \ E2+) \ incident_Δ(A2)) ∪ E2-
 ```
 
 - 追加後に削除された edge は消える（`E1+ \ E2-`）
 - 削除後に再追加された edge は復活する（`E1- \ E2+`）
 - `incident_Δ(X)` は **Δ 内の edge 集合に対する incident**（定義は 1.3）
-- `incident_Δ(R2)` により「削除ノードに接続する edge は残らない」
+- `incident_Δ(R2 ∪ ER2)` により「削除ノード／tombstone ノードの旧エッジは残らない」
 - `incident_Δ(A2)` により「再追加ノードの incident edges を削除として残さない」
 
 **設計注記**\n
@@ -86,6 +90,7 @@ U = (U1 \ dom(A2) \ R2) ⊕ U2
 
 - `dom(A2)` を除外する理由: 新規ノードの初期値は A に属する
 - `R2` を除外する理由: 削除ノードへの更新は無意味
+- ⊥（削除）は **通常の値と同様に後勝ち**で伝播する（LWW）
 
 ---
 
@@ -119,7 +124,7 @@ Overlay(G, δ) = G' where
 
 V' = (V \ R) ∪ dom(A)
 
-E' = (E \ incident_G(G, R) \ E-) ∪ E+
+E' = (E \ incident_G(G, R ∪ ER) \ E-) ∪ E+
 
 Attrs'(n) =
   if n ∈ dom(A): A[n].Attrs
@@ -142,14 +147,16 @@ Attrs'(n) =
 
 空 Delta を
 $$
-\delta_\varnothing = (\varnothing, \varnothing, \varnothing, \varnothing, \varnothing)
+\delta_\varnothing = (\varnothing, \varnothing, \varnothing, \varnothing, \varnothing, \varnothing)
 $$
 とする。
 
 任意の $\delta$ について、合成定義により
-- ノード: $A = (A \text{ patched by } \varnothing) \setminus \varnothing \oplus \varnothing = A$, $R = (R \setminus \varnothing) \cup \varnothing = R$
-- エッジ: $E^+ = ((E^+ \setminus \varnothing) \setminus incident(\varnothing)) \cup \varnothing = E^+$,
-         $E^- = ((E^- \setminus \varnothing) \setminus incident(\varnothing)) \cup \varnothing = E^-$
+- ノード: $A = (A \text{ patched by } \varnothing) \setminus \varnothing \oplus \varnothing = A$,  
+  $R = (R \setminus \varnothing) \cup \varnothing = R$,  
+  $ER = (ER \setminus \varnothing) \cup \varnothing = ER$
+- エッジ: $E^+ = ((E^+ \setminus \varnothing) \setminus incident_Δ(\varnothing)) \cup \varnothing = E^+$,  
+         $E^- = ((E^- \setminus \varnothing) \setminus incident_Δ(\varnothing)) \cup \varnothing = E^-$
 - 属性: $U = (U \setminus \varnothing \setminus \varnothing) \oplus \varnothing = U$
 
 よって $\delta \circ \delta_\varnothing = \delta$ かつ $\delta_\varnothing \circ \delta = \delta$。
@@ -166,8 +173,11 @@ $A$ は map の後勝ち merge と差集合で定義されている。
 `patched by` は AttrPatch の合成であり、これは関数合成と同型で結合的。
 差集合は集合演算の結合性・分配性に従う。従って $A$ 成分は結合的。
 
-$R$ は $R = (R_1 \setminus dom(A_2)) \cup R_2$ 型であり、
-差集合・和集合の結合律により結合的。
+$R$ は $R = (R_1 \setminus dom(A_2)) \cup R_2$ 型であり、  
+差集合・和集合の結合律により結合的。  
+  
+$ER$ は $ER = (ER_1 \setminus dom(A_2)) \cup (R_1 \cap dom(A_2)) \cup ER_2$ 型であり、  
+差集合・和集合・共通部分の結合律により結合的。
 
 **(ii) エッジ成分**
 
@@ -175,7 +185,7 @@ $R$ は $R = (R_1 \setminus dom(A_2)) \cup R_2$ 型であり、
 合成順序に依存せず、集合演算で完結する。
 
 $E^+$ は
-$$E^+ = ((E^+_1 \setminus E^-_2) \setminus incident_Δ(R_2)) \cup E^+_2$$
+$$E^+ = ((E^+_1 \setminus E^-_2) \setminus incident_Δ(R_2 \cup ER_2)) \cup E^+_2$$
 であり、差集合と和集合のみで構成されるため結合的。
 
 $E^-$ は
