@@ -3,11 +3,12 @@ package palimpsest
 // OverlayDelta represents a composable change set for overlay simulation.
 // This is separate from rollback Delta used in Apply/Rollback.
 type OverlayDelta struct {
-	AddedNodes   map[NodeID]OverlayNode
-	RemovedNodes map[NodeID]struct{}
-	AddedEdges   map[edgeKey]Edge
-	RemovedEdges map[edgeKey]Edge
-	UpdatedAttrs map[NodeID]AttrPatch
+	AddedNodes    map[NodeID]OverlayNode
+	RemovedNodes  map[NodeID]struct{}
+	EdgeTombstone map[NodeID]struct{}
+	AddedEdges    map[edgeKey]Edge
+	RemovedEdges  map[edgeKey]Edge
+	UpdatedAttrs  map[NodeID]AttrPatch
 }
 
 // OverlayNode captures the minimal data for added nodes in an overlay.
@@ -23,11 +24,12 @@ type AttrPatch map[string]Value
 // NewOverlayDelta creates an empty delta (identity).
 func NewOverlayDelta() *OverlayDelta {
 	return &OverlayDelta{
-		AddedNodes:   make(map[NodeID]OverlayNode),
-		RemovedNodes: make(map[NodeID]struct{}),
-		AddedEdges:   make(map[edgeKey]Edge),
-		RemovedEdges: make(map[edgeKey]Edge),
-		UpdatedAttrs: make(map[NodeID]AttrPatch),
+		AddedNodes:    make(map[NodeID]OverlayNode),
+		RemovedNodes:  make(map[NodeID]struct{}),
+		EdgeTombstone: make(map[NodeID]struct{}),
+		AddedEdges:    make(map[edgeKey]Edge),
+		RemovedEdges:  make(map[edgeKey]Edge),
+		UpdatedAttrs:  make(map[NodeID]AttrPatch),
 	}
 }
 
@@ -116,7 +118,22 @@ func (d *OverlayDelta) Compose(other *OverlayDelta) *OverlayDelta {
 		out.RemovedNodes[id] = struct{}{}
 	}
 
-	incidentR2 := incidentDelta(other, other.RemovedNodes)
+	// Edge tombstones: (ER1 \ dom(A2)) ∪ (R1 ∩ dom(A2)) ∪ ER2
+	for id := range d.EdgeTombstone {
+		if _, added := other.AddedNodes[id]; !added {
+			out.EdgeTombstone[id] = struct{}{}
+		}
+	}
+	for id := range d.RemovedNodes {
+		if _, added := other.AddedNodes[id]; added {
+			out.EdgeTombstone[id] = struct{}{}
+		}
+	}
+	for id := range other.EdgeTombstone {
+		out.EdgeTombstone[id] = struct{}{}
+	}
+
+	incidentR2 := incidentDelta(other, unionNodeSets(other.RemovedNodes, other.EdgeTombstone))
 	incidentA2 := incidentDelta(other, nodeSetFromMap(other.AddedNodes))
 
 	// E+ = ((E1+ \ E2-) \ incident_Δ(R2)) ∪ E2+
@@ -213,6 +230,20 @@ func nodeSetFromMap(nodes map[NodeID]OverlayNode) map[NodeID]struct{} {
 		set[id] = struct{}{}
 	}
 	return set
+}
+
+func unionNodeSets(a, b map[NodeID]struct{}) map[NodeID]struct{} {
+	if len(a) == 0 && len(b) == 0 {
+		return map[NodeID]struct{}{}
+	}
+	out := make(map[NodeID]struct{}, len(a)+len(b))
+	for id := range a {
+		out[id] = struct{}{}
+	}
+	for id := range b {
+		out[id] = struct{}{}
+	}
+	return out
 }
 
 func cloneAttrPatch(p AttrPatch) AttrPatch {

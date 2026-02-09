@@ -39,6 +39,19 @@ func TestOverlayDeltaComposeEdgeAddRemove(t *testing.T) {
 	}
 }
 
+func TestOverlayDeltaComposeReaddTombstone(t *testing.T) {
+	d1 := NewOverlayDelta()
+	d1.RemovedNodes["a"] = struct{}{}
+
+	d2 := NewOverlayDelta()
+	d2.AddedNodes["a"] = OverlayNode{Type: NodeField, Attrs: Attrs{}}
+
+	merged := d1.Compose(d2)
+	if _, ok := merged.EdgeTombstone["a"]; !ok {
+		t.Fatalf("expected tombstone for re-added node")
+	}
+}
+
 func TestOverlayDeltaComposeAttrPatchMerge(t *testing.T) {
 	d1 := NewOverlayDelta()
 	d1.UpdatedAttrs["a"] = AttrPatch{"x": VNumber(1)}

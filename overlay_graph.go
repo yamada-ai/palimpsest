@@ -158,5 +158,11 @@ func (o *OverlayGraph) isEdgeRemoved(edge Edge) bool {
 	if _, removed := o.delta.RemovedNodes[edge.To]; removed {
 		return true
 	}
+	if _, tomb := o.delta.EdgeTombstone[edge.From]; tomb {
+		return true
+	}
+	if _, tomb := o.delta.EdgeTombstone[edge.To]; tomb {
+		return true
+	}
 	return false
 }
