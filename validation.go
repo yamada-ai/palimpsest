@@ -30,6 +30,12 @@ type Validator interface {
 	ValidateEvent(ctx context.Context, g *Graph, e Event) []ValidationError
 }
 
+// ReadableValidator provides extension hooks for custom validation rules on Readable graphs.
+// Validators must not mutate the graph.
+type ReadableValidator interface {
+	ValidateEvent(ctx context.Context, g Readable, e Event) []ValidationError
+}
+
 // Validate checks invariants on the graph.
 // 現在は参照整合性（dangling edge なし）のみを確認する。
 func Validate(ctx context.Context, g *Graph) *ValidationResult {
@@ -91,6 +97,12 @@ func Validate(ctx context.Context, g *Graph) *ValidationResult {
 // ValidateSeeds checks only the nodes in seeds and their edges.
 // イベント局所の検証に使い、全走査を避ける。
 func ValidateSeeds(ctx context.Context, g *Graph, seeds []NodeID) *ValidationResult {
+	return ValidateSeedsReadable(ctx, g, seeds)
+}
+
+// ValidateSeedsReadable checks only the nodes in seeds and their edges on any Readable.
+// イベント局所の検証に使い、全走査を避ける。
+func ValidateSeedsReadable(ctx context.Context, g Readable, seeds []NodeID) *ValidationResult {
 	result := &ValidationResult{
 		Valid:    true,
 		Errors:   make([]ValidationError, 0),
@@ -112,14 +124,13 @@ func ValidateSeeds(ctx context.Context, g *Graph, seeds []NodeID) *ValidationRes
 		default:
 		}
 
-		node := g.GetNode(id)
-		if node == nil {
+		if !g.HasNode(id) {
 			// Seed references a removed node - this is okay for NodeRemoved events
 			continue
 		}
 
 		// Check outgoing edges
-		for _, edge := range node.Outgoing {
+		for _, edge := range g.OutgoingEdges(id) {
 			if !g.HasNode(edge.To) {
 				result.Valid = false
 				result.Errors = append(result.Errors, ValidationError{
@@ -134,7 +145,7 @@ func ValidateSeeds(ctx context.Context, g *Graph, seeds []NodeID) *ValidationRes
 		}
 
 		// Check incoming edges
-		for _, edge := range node.Incoming {
+		for _, edge := range g.IncomingEdges(id) {
 			if !g.HasNode(edge.From) {
 				result.Valid = false
 				result.Errors = append(result.Errors, ValidationError{
@@ -159,10 +170,15 @@ func ValidateEvent(ctx context.Context, g *Graph, e Event) *ValidationResult {
 	return ValidateEventWith(ctx, g, e, nil)
 }
 
+// ValidateEventReadable validates a single event on any Readable.
+func ValidateEventReadable(ctx context.Context, g Readable, e Event) *ValidationResult {
+	return validateCoreReadable(ctx, g, e)
+}
+
 // validateCore performs core pre-apply checks.
 // 1) イベント固有の前提チェック
 // 2) 重要イベントのみ局所の不変条件（ValidateSeeds）も併用
-func validateCore(ctx context.Context, g *Graph, e Event) *ValidationResult {
+func validateCoreReadable(ctx context.Context, g Readable, e Event) *ValidationResult {
 	result := &ValidationResult{
 		Valid:    true,
 		Errors:   make([]ValidationError, 0),
@@ -197,8 +213,7 @@ func validateCore(ctx context.Context, g *Graph, e Event) *ValidationResult {
 			})
 			return result
 		}
-		node := g.GetNode(e.NodeID)
-		if node != nil && (len(node.Incoming) > 0 || len(node.Outgoing) > 0) {
+		if len(g.IncomingEdges(e.NodeID)) > 0 || len(g.OutgoingEdges(e.NodeID)) > 0 {
 			result.Valid = false
 			result.Errors = append(result.Errors, ValidationError{
 				Type:    "node_in_use",
@@ -255,20 +270,8 @@ func validateCore(ctx context.Context, g *Graph, e Event) *ValidationResult {
 			return result
 		}
 		// Ensure the edge exists before removing
-		node := g.GetNode(e.FromNode)
-		if node == nil {
-			result.Valid = false
-			result.Errors = append(result.Errors, ValidationError{
-				Type:     "missing_edge",
-				FromNode: e.FromNode,
-				ToNode:   e.ToNode,
-				Label:    e.Label,
-				Message:  "edge not found",
-			})
-			return result
-		}
 		found := false
-		for _, edge := range node.Outgoing {
+		for _, edge := range g.OutgoingEdges(e.FromNode) {
 			if edge.To == e.ToNode && edge.Label == e.Label {
 				found = true
 				break
@@ -291,7 +294,7 @@ func validateCore(ctx context.Context, g *Graph, e Event) *ValidationResult {
 	// Merge local invariant checks for selected events
 	switch e.Type {
 	case EventEdgeAdded, EventEdgeRemoved, EventNodeRemoved:
-		seedResult := ValidateSeeds(ctx, g, e.ValidationSeeds())
+		seedResult := ValidateSeedsReadable(ctx, g, e.ValidationSeeds())
 		if seedResult.Cancelled {
 			result.Cancelled = true
 			return result
@@ -310,7 +313,7 @@ func validateCore(ctx context.Context, g *Graph, e Event) *ValidationResult {
 // 2) custom validators（nil/空でもOK）
 // Validators must not mutate the graph.
 func ValidateEventWith(ctx context.Context, g *Graph, e Event, validators []Validator) *ValidationResult {
-	result := validateCore(ctx, g, e)
+	result := validateCoreReadable(ctx, g, e)
 	if result.Cancelled || !result.Valid {
 		return result
 	}
@@ -321,6 +324,38 @@ func ValidateEventWith(ctx context.Context, g *Graph, e Event, validators []Vali
 
 	for _, v := range validators {
 		// Respect cancellation between validators.
+		select {
+		case <-ctx.Done():
+			result.Cancelled = true
+			return result
+		default:
+		}
+		if v == nil {
+			continue
+		}
+		errs := v.ValidateEvent(ctx, g, e)
+		if len(errs) > 0 {
+			result.Valid = false
+			result.Errors = append(result.Errors, errs...)
+		}
+	}
+
+	return result
+}
+
+// ValidateEventReadableWith validates a single event on any Readable with optional validators.
+// Validators must not mutate the graph.
+func ValidateEventReadableWith(ctx context.Context, g Readable, e Event, validators []ReadableValidator) *ValidationResult {
+	result := validateCoreReadable(ctx, g, e)
+	if result.Cancelled || !result.Valid {
+		return result
+	}
+
+	if len(validators) == 0 {
+		return result
+	}
+
+	for _, v := range validators {
 		select {
 		case <-ctx.Done():
 			result.Cancelled = true

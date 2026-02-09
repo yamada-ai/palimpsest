@@ -46,6 +46,12 @@ func ComputeImpact(ctx context.Context, g *Graph, seeds []NodeID) *ImpactResult 
 // ComputeImpactFiltered performs BFS from seeds with optional filters.
 // EdgeLabels filters traversal; NodeTypes filters which nodes are included in Impacted.
 func ComputeImpactFiltered(ctx context.Context, g *Graph, seeds []NodeID, filter *ImpactFilter) *ImpactResult {
+	return ComputeImpactFilteredReadable(ctx, g, seeds, filter)
+}
+
+// ComputeImpactFilteredReadable performs BFS from seeds on any Readable.
+// EdgeLabels filters traversal; NodeTypes filters which nodes are included in Impacted.
+func ComputeImpactFilteredReadable(ctx context.Context, g Readable, seeds []NodeID, filter *ImpactFilter) *ImpactResult {
 	result := &ImpactResult{
 		Seeds:    seeds,
 		Impacted: make(map[NodeID]bool),
@@ -160,6 +166,28 @@ func ImpactFromEventsFiltered(ctx context.Context, g *Graph, events []Event, fil
 	return ComputeImpactFiltered(ctx, g, seeds, filter)
 }
 
+// ImpactFromEventReadable computes impact for a single event on any Readable.
+func ImpactFromEventReadable(ctx context.Context, g Readable, e Event) *ImpactResult {
+	return ComputeImpactFilteredReadable(ctx, g, e.ImpactSeeds(), nil)
+}
+
+// ImpactFromEventsReadable computes combined impact for multiple events on any Readable.
+func ImpactFromEventsReadable(ctx context.Context, g Readable, events []Event) *ImpactResult {
+	seedSet := make(map[NodeID]bool)
+	for _, e := range events {
+		for _, seed := range e.ImpactSeeds() {
+			seedSet[seed] = true
+		}
+	}
+
+	seeds := make([]NodeID, 0, len(seedSet))
+	for seed := range seedSet {
+		seeds = append(seeds, seed)
+	}
+
+	return ComputeImpactFilteredReadable(ctx, g, seeds, nil)
+}
+
 // EvidencePath returns the shortest evidence path for a node on demand.
 // NOTE: NodeType filters only affect inclusion; path may include filtered-out nodes.
 func (r *ImpactResult) EvidencePath(nodeID NodeID) (EvidencePath, bool) {
@@ -228,7 +256,7 @@ func allowEdgeLabel(label EdgeLabel, filter *ImpactFilter) bool {
 	return filter.EdgeLabels[label]
 }
 
-func includeNodeType(g *Graph, id NodeID, filter *ImpactFilter) bool {
+func includeNodeType(g Readable, id NodeID, filter *ImpactFilter) bool {
 	if filter == nil || len(filter.NodeTypes) == 0 {
 		return true
 	}

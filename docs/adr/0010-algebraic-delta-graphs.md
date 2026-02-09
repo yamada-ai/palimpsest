@@ -256,9 +256,9 @@ Clone 方式では未来の数だけ Graph を複製する必要があり、現�
  type Delta struct {
     AddedNodes   map[NodeID]deltaNode
     RemovedNodes map[NodeID]struct{}
-    AddedEdges   []Edge
-    RemovedEdges []Edge
-    UpdatedAttrs map[NodeID]Attrs
+    AddedEdges   map[edgeKey]Edge
+    RemovedEdges map[edgeKey]Edge
+    UpdatedAttrs map[NodeID]AttrPatch
  }
 
  type deltaNode struct {
@@ -297,9 +297,8 @@ Clone 方式では未来の数だけ Graph を複製する必要があり、現�
  func (o *OverlayGraph) buildEdgeIndex() { ... }
  func (o *OverlayGraph) HasNode(id NodeID) bool { ... }
  func (o *OverlayGraph) NodeTypeOf(id NodeID) (NodeType, bool) { ... }
- func (o *OverlayGraph) GetAttrs(id NodeID) (Attrs, bool) { ... }
- func (o *OverlayGraph) Successors(id NodeID) []NodeID { ... }
  func (o *OverlayGraph) IncomingEdges(id NodeID) []Edge { ... }
+ func (o *OverlayGraph) OutgoingEdges(id NodeID) []Edge { ... }
 ```
 
 ### 3.3 Readable Interface + Impact
@@ -308,22 +307,25 @@ Clone 方式では未来の数だけ Graph を複製する必要があり、現�
  type Readable interface {
     HasNode(id NodeID) bool
     NodeTypeOf(id NodeID) (NodeType, bool)
-    Successors(id NodeID) []NodeID
     IncomingEdges(id NodeID) []Edge
+    OutgoingEdges(id NodeID) []Edge
  }
 
  func ImpactFromEventOnReadable(ctx context.Context, g Readable, event Event) *ImpactResult { ... }
 ```
 
+**注記:** ここでは Impact/Validation が必要とする最小セットのみを掲載している。  
+`GetAttrs` は現時点では必須ではなく、必要になったタイミングで追加する方針。
+
 ### 3.4 SimulateEventV2
 
 ```go
 // SimulateEventV2 uses OverlayGraph instead of Clone.
-func SimulateEventV2(ctx context.Context, base *Graph, event Event) *SimulationResult {
-    delta := EventToDelta(event)
+func SimulateEventV2(ctx context.Context, base *Graph, event Event) *SimulationResultV2 {
+    delta := EventToOverlayDelta(event)
     overlay := NewOverlayGraph(base, delta)
-    impact := ImpactFromEventOnReadable(ctx, overlay, event)
-    return &SimulationResult{Delta: delta, Impact: impact}
+    impact := ImpactFromEventReadable(ctx, overlay, event)
+    return &SimulationResultV2{Delta: delta, AfterImpact: impact}
 }
 ```
 
