@@ -183,8 +183,8 @@ automation:step:A --derives--> automation:step:B
 ```
 automation:step:rule1:search_orders
   --derives--> automation:step:rule1:calc_total
-  --derives--> automation:step:rule1:create_invoice
-  --derives--> automation:step:rule1:send_mail
+    --derives--> automation:step:rule1:create_invoice
+      --derives--> automation:step:rule1:send_mail
 ```
 
 Impact 計算:

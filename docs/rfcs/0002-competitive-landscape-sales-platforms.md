@@ -25,7 +25,7 @@
   - https://kintone.cybozu.co.jp/feature/basic.html
   - https://kintone.cybozu.co.jp/support/arukikata/pages/03-01.html
   - https://kintone.cybozu.co.jp/update/main/2025-06.html
-  - https://kintone.cybozu.co.uk/update/all/250713.html
+  - https://kintone.cybozu.co.jp/update/all/250713.html
   - https://kintone.cybozu.co.jp/feature/kintone-ai-labo/assistprocessai/
 
 ---
