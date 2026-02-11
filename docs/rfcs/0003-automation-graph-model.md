@@ -60,6 +60,7 @@ UI上はフローノードとして表示し、Core上は `automation:*` ノー�
 - `derives`: 出力生成
   - `automation:step:* -> field:*`
   - `automation:step:* -> view:*`
+  - `automation:step:* -> automation:step:*`（実行順序/データ連鎖）
 - `constrains`: 整合制約
   - 参照先必須、列存在必須、型一致必須
 - `controls`: 実行権限/トリガ制御
@@ -67,9 +68,37 @@ UI上はフローノードとして表示し、Core上は `automation:*` ノー�
 
 これにより、可視化フローと Impact 計算対象が一致する。
 
+### 4.3 順序意味論（必須）
+
+自動処理の順序は新ラベルを追加せず、`derives` で表現する。
+
+例:
+- `automation:step:rule1:step1 --derives--> automation:step:rule1:step2`
+
+意味:
+- step1 の出力が step2 の入力を形成する
+- step1 が壊れれば step2 以降に影響が伝播する
+
+条件分岐は over-approx とする。
+- グラフ上は両分岐に `derives` を張る
+- Runtime 実行時は条件評価で片枝のみ実行する
+
 ---
 
 ## 5. ステップ型（MVP）
+
+### 5.0 実装優先順位（固定）
+
+1. `SearchRecords`, `FilterRows`
+2. `CreateRecord`, `UpdateRecord`
+3. `SendMail`
+4. `AggregateRecords`
+5. `SplitDetailRows`, `MapFields`, `UpsertRecord`
+
+MVP外:
+- 帳票出力（PDF/Excel）
+- 差し込み印刷
+- 高度な配信制御（再送、配信保証）
 
 ## 5.1 Read系
 
@@ -133,17 +162,31 @@ UI上はフローノードとして表示し、Core上は `automation:*` ノー�
 
 - 左: ステップパレット（Trigger/Condition/Action）
 - 中央: フローキャンバス（ノード接続）
-- 右: 安全パネル
-  - `PreValidate`（Reject/Warn）
-  - `Impact`（件数）
+- 右: 詳細パネル（既定は折りたたみ）
   - `Evidence`（経路）
-  - `Repair Suggestions`
+  - 影響ノード詳細
+  - ルール診断ログ
 
 ## 7.2 重要方針
 
 - UIは「作れること」より「安全に変えられること」を主役にする
 - 保存前に `SimulateTx` を必須導線にする
-- 失敗時は「何が壊れるか」ではなく「どの変更で壊れるか」まで示す
+- 既定表示は判断に必要な最小情報のみ（Yes/No + 修正導線）
+- 右詳細パネルは既定で閉じる。保存時チェックで問題が出た場合のみ展開候補にする
+- `Evidence` は詳細表示に隠し、業務担当者の情報過多を避ける
+
+## 7.3 保存時のUX（自動販売機モデル）
+
+通常編集時はフローのみを表示し、`保存` で安全チェックを走らせる。
+
+- 問題なし:
+  - `この変更は安全です`
+  - 影響件数サマリ
+  - `適用する` / `キャンセル`
+- 問題あり:
+  - `この変更は N 件の問題を引き起こします`
+  - 各問題に対する `自動修正する` / `手動で直す`
+  - `全て修正して適用` / `キャンセル`
 
 ---
 
@@ -152,7 +195,7 @@ UI上はフローノードとして表示し、Core上は `automation:*` ノー�
 ## 8.1 実行単位
 
 - 1ルール = 1トランザクション単位で評価
-- ステップ順は明示順序（キャンバス接続順）
+- ステップ順は `automation:step -> automation:step` の `derives` トポロジ順で評価
 - 条件分岐は選択経路のみ評価
 
 ## 8.2 失敗時
@@ -179,9 +222,8 @@ UI上はフローノードとして表示し、Core上は `automation:*` ノー�
 
 ## 10. 次段（実装順）
 
-1. モデル定義（NodeType/StepType/Attrs）
+1. モデル定義（NodeType/StepType/Attrs、順序は derives）
 2. 変換器（UIフロー <-> イベント列）
 3. 検証器（ReadableValidator拡張）
-4. 影響/証拠表示（UI右パネル）
+4. 保存時安全チェックモーダル（Yes/No + 修正導線）
 5. RepairPlan のステップ挿入提案
-
