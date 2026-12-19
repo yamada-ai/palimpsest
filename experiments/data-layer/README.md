@@ -5,7 +5,7 @@
 - `01_kernel.sql` は1つの固定計画の原本、公開版、索引、差分更新、説明テーブルを作成する。
 - `02_oracle.sql` は原本からの全評価と双方向照合を追加する。`03_rebuild.sql` は現在の派生状態を丸ごと再構築する。
 - `verify.py` はこれらをインストールし、別実装、並行性、再送、破損、復旧、過去版照合を検査する。`finite.py` は独立した小モデル検査、`scale.py` は論理件数と参考時間の測定。
-- `core.patch` は現行 Go の履歴と参照解析の修正案。`packages/dataflow` は新しい実行 DAG 検査器。SQL 実行系と自動接続するコードは含まない。
+- `core.patch` は現行 Go の履歴と参照解析の修正案。ルートの `packages/dataflow` は新しい実行 DAG 検査器。SQL 実行系と自動接続するコードは含まない。
 - `observations.txt, patched-tests.txt, checks.txt, finite.txt, scale.csv` は検証時の記録。試作は実データの操作を模した合成データを用いる。
 
 ## 最短で実行する
@@ -61,7 +61,7 @@ SELECT * FROM ps.rollup WHERE t=90;
 
 ## Go の再現と修正案
 
-`probes` は元の挙動を確認する観測テスト。PASS は問題が再現した意味を含む。パッチ適用後の期待値と違うため、別の作業コピーで実行する。以下は展開したキット直下からの例。既存の作業ツリーには手を加えない。
+`probes` は元の挙動を確認する観測テスト。PASS は問題が再現した意味を含む。`probe` ビルドタグを指定した場合のみ実行される。パッチ適用後の期待値と違うため、別の作業コピーで実行する。以下は展開したキット直下からの例。既存の作業ツリーには手を加えない。
 
 ```bash
 LAB="$PWD"
@@ -71,10 +71,10 @@ git -C "$SRC/base" checkout --detach 12e2d9d13d082ec1700a9b2c33aee459356815cf
 git -C "$SRC/base" worktree add --detach "$SRC/fixed" HEAD
 (cd "$SRC/base" && go test -count=1 ./...)
 cp "$LAB/probes/palimpsest_observed_test.go" "$SRC/base/"
-(cd "$SRC/base" && go test -count=1 -run TestObserved -v .)
+(cd "$SRC/base" && go test -tags=probe -count=1 -run TestObserved -v .)
 git -C "$SRC/fixed" apply --check "$LAB/core.patch"
 git -C "$SRC/fixed" apply "$LAB/core.patch"
-cp -R "$LAB/packages/dataflow" "$SRC/fixed/packages/"
+cp -R "$LAB/../../packages/dataflow" "$SRC/fixed/packages/"
 (cd "$SRC/fixed" && go test -count=1 ./... && go test -race -count=1 ./...)
 ```
 

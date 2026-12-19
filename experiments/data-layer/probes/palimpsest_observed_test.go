@@ -1,3 +1,5 @@
+//go:build probe
+
 // Observational tests against yamada-ai/palimpsest@12e2d9d.
 // PASS means the behavior was reproduced. Invert assertions for a fix.
 package palimpsest_test
