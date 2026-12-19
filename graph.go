@@ -163,7 +163,7 @@ func (g *Graph) addNode(id NodeID, nodeType NodeType, attrs Attrs) {
 	g.nodes[id] = &Node{
 		ID:       id,
 		Type:     nodeType,
-		Attrs:    attrs,
+		Attrs:    cloneAttrs(attrs),
 		Outgoing: make([]Edge, 0),
 		Incoming: make([]Edge, 0),
 	}
@@ -201,7 +201,7 @@ func (g *Graph) updateAttrs(id NodeID, attrs Attrs) {
 		if v == nil {
 			delete(node.Attrs, k)
 		} else {
-			node.Attrs[k] = v
+			node.Attrs[k] = DeepCopyValue(v)
 		}
 	}
 }

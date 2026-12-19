@@ -85,10 +85,15 @@ func Analyze(root *Node, resolver Resolver, selfID, targetField core.NodeID) *De
 
 			switch calleeName {
 			case "LOOKUP":
-				analyzeLookup(n, resolver, s, seenExact, seenSchema)
+				analyzeLookup(n, resolver, s, seenExact, seenSchema, walkNode)
 				return
 			case "FILTER":
-				analyzeFilter(n, resolver, s, seenExact)
+				if len(n.Args) < 1 || n.Args[0].Kind != KindRef {
+					s.Diagnostics = append(s.Diagnostics, Diagnostic{Level: DiagError, Span: n.Span, Message: "FILTER requires table_ref", Code: "BAD_TABLE_REF"})
+				}
+				for _, arg := range n.Args {
+					walkNode(arg, false)
+				}
 				return
 			default:
 				for _, arg := range n.Args {
@@ -118,26 +123,7 @@ func Analyze(root *Node, resolver Resolver, selfID, targetField core.NodeID) *De
 	return s
 }
 
-func analyzeFilter(n *Node, resolver Resolver, s *DepSummary, seenExact map[core.NodeID]bool) {
-	if len(n.Args) < 1 {
-		s.Diagnostics = append(s.Diagnostics, Diagnostic{Level: DiagError, Span: n.Span, Message: "FILTER requires table_ref", Code: "BAD_ARITY"})
-		return
-	}
-	tableRef := n.Args[0]
-	if tableRef.Kind == KindRef {
-		if nodeID, ok := resolver.ResolveRef(tableRef.RefNamespace, tableRef.RefPath); ok {
-			if !seenExact[nodeID] {
-				seenExact[nodeID] = true
-				s.ExactDeps = append(s.ExactDeps, DepEntry{NodeID: nodeID, Span: tableRef.Span})
-			}
-		}
-	}
-	for _, arg := range n.Args[1:] {
-		walkDeps(arg, resolver, s, seenExact)
-	}
-}
-
-func analyzeLookup(n *Node, resolver Resolver, s *DepSummary, seenExact, seenSchema map[core.NodeID]bool) {
+func analyzeLookup(n *Node, resolver Resolver, s *DepSummary, seenExact, seenSchema map[core.NodeID]bool, visit func(*Node, bool)) {
 	if len(n.Args) < 3 {
 		s.Diagnostics = append(s.Diagnostics, Diagnostic{Level: DiagError, Span: n.Span, Message: "LOOKUP requires (table_ref, key, column)", Code: "BAD_ARITY"})
 		return
@@ -146,18 +132,22 @@ func analyzeLookup(n *Node, resolver Resolver, s *DepSummary, seenExact, seenSch
 	keyExpr := n.Args[1]
 	colExpr := n.Args[2]
 
-	walkDeps(keyExpr, resolver, s, seenExact)
+	visit(keyExpr, false)
 
 	// Resolve table ref
 	var entityID core.NodeID
 	if tableRef.Kind == KindRef {
 		if nodeID, ok := resolver.ResolveRef(tableRef.RefNamespace, tableRef.RefPath); ok {
 			entityID = nodeID
+			tableRef.Resolved = true
+			tableRef.ResolvedID = nodeID
 		} else {
 			s.Unresolved = append(s.Unresolved, UnresolvedRef{Namespace: tableRef.RefNamespace, Path: tableRef.RefPath, Span: tableRef.Span})
+			s.Diagnostics = append(s.Diagnostics, Diagnostic{Level: DiagError, Span: tableRef.Span, Message: "unresolved table", Code: "UNRESOLVED_REF"})
 		}
+	} else {
+		s.Diagnostics = append(s.Diagnostics, Diagnostic{Level: DiagError, Span: tableRef.Span, Message: "LOOKUP requires table_ref", Code: "BAD_TABLE_REF"})
 	}
-
 	if colExpr.Kind == KindLiteral {
 		if str, ok := colExpr.Literal.(core.StringValue); ok {
 			column := string(str)
@@ -176,41 +166,10 @@ func analyzeLookup(n *Node, resolver Resolver, s *DepSummary, seenExact, seenSch
 	}
 
 	// Dynamic column: include deps of column expr and schema dep on entity.
-	walkDeps(colExpr, resolver, s, seenExact)
+	visit(colExpr, false)
 	if entityID != "" && !seenSchema[entityID] {
 		seenSchema[entityID] = true
 		s.SchemaDeps = append(s.SchemaDeps, DepEntry{NodeID: entityID, Span: tableRef.Span})
-	}
-}
-
-func walkDeps(n *Node, resolver Resolver, s *DepSummary, seenExact map[core.NodeID]bool) {
-	if n == nil {
-		return
-	}
-	switch n.Kind {
-	case KindRef:
-		nodeID, ok := resolver.ResolveRef(n.RefNamespace, n.RefPath)
-		if ok && !seenExact[nodeID] {
-			seenExact[nodeID] = true
-			s.ExactDeps = append(s.ExactDeps, DepEntry{NodeID: nodeID, Span: n.Span})
-		}
-	case KindBinary:
-		walkDeps(n.Left, resolver, s, seenExact)
-		walkDeps(n.Right, resolver, s, seenExact)
-	case KindUnary:
-		walkDeps(n.Expr, resolver, s, seenExact)
-	case KindIf:
-		walkDeps(n.Cond, resolver, s, seenExact)
-		walkDeps(n.Then, resolver, s, seenExact)
-		walkDeps(n.Else, resolver, s, seenExact)
-	case KindCall:
-		for _, arg := range n.Args {
-			walkDeps(arg, resolver, s, seenExact)
-		}
-	case KindProperty:
-		walkDeps(n.Object, resolver, s, seenExact)
-	case KindGroup:
-		walkDeps(n.Inner, resolver, s, seenExact)
 	}
 }
 

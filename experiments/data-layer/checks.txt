@@ -1,0 +1,7 @@
+PostgreSQL 160002 psycopg 3.3.10
+directed, each cut and historical replay: 23
+retries, conflict, duplicate/malformed input, pre-publication abort, corruption detection: PASS
+two contending writers, old/new readers and snapshot pin: PASS
+recovery from journal, hidden state check and next update: PASS
+random batches: 1000 seed 120219; cuts per tenant: [504, 496]
+ALL CHECKS PASSED
