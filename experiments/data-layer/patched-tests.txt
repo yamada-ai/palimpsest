@@ -1,0 +1,10 @@
+ok  	github.com/user/palimpsest	0.003s
+?   	github.com/user/palimpsest/cmd/demo	[no test files]
+?   	github.com/user/palimpsest/cmd/visualize	[no test files]
+ok  	github.com/user/palimpsest/packages/dataflow	0.002s
+ok  	github.com/user/palimpsest/packages/expr	0.003s
+ok  	github.com/user/palimpsest	1.054s
+?   	github.com/user/palimpsest/cmd/demo	[no test files]
+?   	github.com/user/palimpsest/cmd/visualize	[no test files]
+ok  	github.com/user/palimpsest/packages/dataflow	1.014s
+ok  	github.com/user/palimpsest/packages/expr	1.040s

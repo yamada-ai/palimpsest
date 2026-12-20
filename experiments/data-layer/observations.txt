@@ -1,0 +1,14 @@
+=== RUN   TestObservedReplayHistory
+    palimpsest_observed_test.go:20: Replay(0) before and after Replay(1): "A" -> "B"
+--- PASS: TestObservedReplayHistory (0.00s)
+=== RUN   TestObservedFilterUnresolved
+    palimpsest_observed_test.go:40: diagnostics=[] unresolved=[] dependencies=[{entity:T {7 16}}]
+--- PASS: TestObservedFilterUnresolved (0.00s)
+=== RUN   TestObservedDynamicLookup
+    palimpsest_observed_test.go:66: entity seed reaches expression: true, field seed: false
+--- PASS: TestObservedDynamicLookup (0.00s)
+=== RUN   TestObservedCycle
+    palimpsest_observed_test.go:80: uses self-loop accepted; impact terminates
+--- PASS: TestObservedCycle (0.00s)
+PASS
+ok  	github.com/user/palimpsest	0.005s

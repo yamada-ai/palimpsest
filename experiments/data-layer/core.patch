@@ -1,0 +1,240 @@
+--- a/graph.go
++++ b/graph.go
+@@ -163,7 +163,7 @@
+ 	g.nodes[id] = &Node{
+ 		ID:       id,
+ 		Type:     nodeType,
+-		Attrs:    attrs,
++		Attrs:    cloneAttrs(attrs),
+ 		Outgoing: make([]Edge, 0),
+ 		Incoming: make([]Edge, 0),
+ 	}
+@@ -201,7 +201,7 @@
+ 		if v == nil {
+ 			delete(node.Attrs, k)
+ 		} else {
+-			node.Attrs[k] = v
++			node.Attrs[k] = DeepCopyValue(v)
+ 		}
+ 	}
+ }
+--- a/event.go
++++ b/event.go
+@@ -136,7 +136,7 @@
+ // Append adds an event to the log and returns its offset (revision).
+ // Revision はログ内オフセットとして扱う。
+ func (l *EventLog) Append(e Event) int {
+-	l.events = append(l.events, e)
++	l.events = append(l.events, cloneEvent(e))
+ 	return len(l.events) - 1
+ }
+ 
+@@ -150,7 +150,7 @@
+ 	if offset < 0 || offset >= len(l.events) {
+ 		return Event{}, false
+ 	}
+-	return l.events[offset], true
++	return cloneEvent(l.events[offset]), true
+ }
+ 
+ // Range returns events from start (inclusive) to end (exclusive)
+@@ -165,6 +165,22 @@
+ 		return nil
+ 	}
+ 	result := make([]Event, end-start)
+-	copy(result, l.events[start:end])
++	for i, e := range l.events[start:end] {
++		result[i] = cloneEvent(e)
++	}
+ 	return result
+ }
++
++// Isolate the log from both callers and replayed graphs. Value implementations
++// must be the built-in JSON-like values or immutable.
++func cloneEvent(e Event) Event {
++	e.Attrs = cloneAttrs(e.Attrs)
++	if e.TxMeta != nil {
++		meta := make(map[string]string, len(e.TxMeta))
++		for k, v := range e.TxMeta {
++			meta[k] = v
++		}
++		e.TxMeta = meta
++	}
++	return e
++}
+--- a/packages/expr/analysis.go
++++ b/packages/expr/analysis.go
+@@ -85,10 +85,15 @@
+ 
+ 			switch calleeName {
+ 			case "LOOKUP":
+-				analyzeLookup(n, resolver, s, seenExact, seenSchema)
++				analyzeLookup(n, resolver, s, seenExact, seenSchema, walkNode)
+ 				return
+ 			case "FILTER":
+-				analyzeFilter(n, resolver, s, seenExact)
++				if len(n.Args) < 1 || n.Args[0].Kind != KindRef {
++					s.Diagnostics = append(s.Diagnostics, Diagnostic{Level: DiagError, Span: n.Span, Message: "FILTER requires table_ref", Code: "BAD_TABLE_REF"})
++				}
++				for _, arg := range n.Args {
++					walkNode(arg, false)
++				}
+ 				return
+ 			default:
+ 				for _, arg := range n.Args {
+@@ -118,26 +123,7 @@
+ 	return s
+ }
+ 
+-func analyzeFilter(n *Node, resolver Resolver, s *DepSummary, seenExact map[core.NodeID]bool) {
+-	if len(n.Args) < 1 {
+-		s.Diagnostics = append(s.Diagnostics, Diagnostic{Level: DiagError, Span: n.Span, Message: "FILTER requires table_ref", Code: "BAD_ARITY"})
+-		return
+-	}
+-	tableRef := n.Args[0]
+-	if tableRef.Kind == KindRef {
+-		if nodeID, ok := resolver.ResolveRef(tableRef.RefNamespace, tableRef.RefPath); ok {
+-			if !seenExact[nodeID] {
+-				seenExact[nodeID] = true
+-				s.ExactDeps = append(s.ExactDeps, DepEntry{NodeID: nodeID, Span: tableRef.Span})
+-			}
+-		}
+-	}
+-	for _, arg := range n.Args[1:] {
+-		walkDeps(arg, resolver, s, seenExact)
+-	}
+-}
+-
+-func analyzeLookup(n *Node, resolver Resolver, s *DepSummary, seenExact, seenSchema map[core.NodeID]bool) {
++func analyzeLookup(n *Node, resolver Resolver, s *DepSummary, seenExact, seenSchema map[core.NodeID]bool, visit func(*Node, bool)) {
+ 	if len(n.Args) < 3 {
+ 		s.Diagnostics = append(s.Diagnostics, Diagnostic{Level: DiagError, Span: n.Span, Message: "LOOKUP requires (table_ref, key, column)", Code: "BAD_ARITY"})
+ 		return
+@@ -146,18 +132,22 @@
+ 	keyExpr := n.Args[1]
+ 	colExpr := n.Args[2]
+ 
+-	walkDeps(keyExpr, resolver, s, seenExact)
++	visit(keyExpr, false)
+ 
+ 	// Resolve table ref
+ 	var entityID core.NodeID
+ 	if tableRef.Kind == KindRef {
+ 		if nodeID, ok := resolver.ResolveRef(tableRef.RefNamespace, tableRef.RefPath); ok {
+ 			entityID = nodeID
++			tableRef.Resolved = true
++			tableRef.ResolvedID = nodeID
+ 		} else {
+ 			s.Unresolved = append(s.Unresolved, UnresolvedRef{Namespace: tableRef.RefNamespace, Path: tableRef.RefPath, Span: tableRef.Span})
++			s.Diagnostics = append(s.Diagnostics, Diagnostic{Level: DiagError, Span: tableRef.Span, Message: "unresolved table", Code: "UNRESOLVED_REF"})
+ 		}
++	} else {
++		s.Diagnostics = append(s.Diagnostics, Diagnostic{Level: DiagError, Span: tableRef.Span, Message: "LOOKUP requires table_ref", Code: "BAD_TABLE_REF"})
+ 	}
+-
+ 	if colExpr.Kind == KindLiteral {
+ 		if str, ok := colExpr.Literal.(core.StringValue); ok {
+ 			column := string(str)
+@@ -176,44 +166,13 @@
+ 	}
+ 
+ 	// Dynamic column: include deps of column expr and schema dep on entity.
+-	walkDeps(colExpr, resolver, s, seenExact)
++	visit(colExpr, false)
+ 	if entityID != "" && !seenSchema[entityID] {
+ 		seenSchema[entityID] = true
+ 		s.SchemaDeps = append(s.SchemaDeps, DepEntry{NodeID: entityID, Span: tableRef.Span})
+ 	}
+ }
+ 
+-func walkDeps(n *Node, resolver Resolver, s *DepSummary, seenExact map[core.NodeID]bool) {
+-	if n == nil {
+-		return
+-	}
+-	switch n.Kind {
+-	case KindRef:
+-		nodeID, ok := resolver.ResolveRef(n.RefNamespace, n.RefPath)
+-		if ok && !seenExact[nodeID] {
+-			seenExact[nodeID] = true
+-			s.ExactDeps = append(s.ExactDeps, DepEntry{NodeID: nodeID, Span: n.Span})
+-		}
+-	case KindBinary:
+-		walkDeps(n.Left, resolver, s, seenExact)
+-		walkDeps(n.Right, resolver, s, seenExact)
+-	case KindUnary:
+-		walkDeps(n.Expr, resolver, s, seenExact)
+-	case KindIf:
+-		walkDeps(n.Cond, resolver, s, seenExact)
+-		walkDeps(n.Then, resolver, s, seenExact)
+-		walkDeps(n.Else, resolver, s, seenExact)
+-	case KindCall:
+-		for _, arg := range n.Args {
+-			walkDeps(arg, resolver, s, seenExact)
+-		}
+-	case KindProperty:
+-		walkDeps(n.Object, resolver, s, seenExact)
+-	case KindGroup:
+-		walkDeps(n.Inner, resolver, s, seenExact)
+-	}
+-}
+-
+ func isAllowedFunc(name string) bool {
+ 	switch name {
+ 	case "IF", "COALESCE", "ROUND", "FLOOR", "CEIL", "ABS", "MIN", "MAX", "SUM",
+--- /dev/null
++++ b/data_boundary_test.go
+@@ -0,0 +1,54 @@
++package palimpsest_test
++
++import (
++	p "github.com/user/palimpsest"
++	"github.com/user/palimpsest/packages/expr"
++	"testing"
++)
++
++func TestHistoricalReplayAndEventIsolation(t *testing.T) {
++	log := p.NewEventLog()
++	obj := p.ObjectValue{"v": p.VString("A")}
++	meta := map[string]string{"x": "A"}
++	log.Append(p.Event{Type: p.EventNodeAdded, NodeID: "k", NodeType: p.NodeField, Attrs: p.Attrs{"a": obj}, TxMeta: meta})
++	log.Append(p.Event{Type: p.EventAttrUpdated, NodeID: "k", Attrs: p.Attrs{"a": p.VString("B")}})
++	meta["x"] = "C"
++	obj["v"] = p.VString("C")
++	got, _ := log.Get(0)
++	got.TxMeta["x"] = "D"
++	got.Attrs["a"].(p.ObjectValue)["v"] = p.VString("D")
++	delete(log.Range(0, 1)[0].Attrs, "a")
++	if p.Replay(log, 1).GetNode("k").Attrs["a"] != p.VString("B") {
++		t.Fatal("bad latest")
++	}
++	a := p.Replay(log, 0).GetNode("k").Attrs["a"]
++	again, _ := log.Get(0)
++	if a.(p.ObjectValue)["v"] != p.VString("A") || again.TxMeta["x"] != "A" {
++		t.Fatal("mutable history")
++	}
++}
++
++type dataBoundaryResolver struct{}
++
++func (dataBoundaryResolver) ResolveRef(ns string, path []string) (p.NodeID, bool) {
++	if len(path) != 1 || path[0] == "missing" {
++		return "", false
++	}
++	return p.NodeID(ns + ":" + path[0]), true
++}
++func (dataBoundaryResolver) ResolveEntityField(id p.NodeID, col string) (p.NodeID, bool) {
++	return id + "." + p.NodeID(col), true
++}
++func TestNestedReferencesNotLost(t *testing.T) {
++	for _, source := range []string{
++		`FILTER($entity:T,$field:missing > 0)`,
++		`LOOKUP($entity:T,$field:missing,"x")`,
++		`FILTER($entity:T,LOOKUP($entity:missing,$field:k,"x") > 0)`,
++	} {
++		r := expr.NewRegistry(dataBoundaryResolver{})
++		rec := r.Register("e", "y", source)
++		if len(rec.Diagnostics) == 0 || len(r.UnresolvedKeys()) == 0 {
++			t.Fatalf("lost %s", source)
++		}
++	}
++}

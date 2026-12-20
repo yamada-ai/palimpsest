@@ -136,7 +136,7 @@ func NewEventLog() *EventLog {
 // Append adds an event to the log and returns its offset (revision).
 // Revision はログ内オフセットとして扱う。
 func (l *EventLog) Append(e Event) int {
-	l.events = append(l.events, e)
+	l.events = append(l.events, cloneEvent(e))
 	return len(l.events) - 1
 }
 
@@ -150,7 +150,7 @@ func (l *EventLog) Get(offset int) (Event, bool) {
 	if offset < 0 || offset >= len(l.events) {
 		return Event{}, false
 	}
-	return l.events[offset], true
+	return cloneEvent(l.events[offset]), true
 }
 
 // Range returns events from start (inclusive) to end (exclusive)
@@ -165,6 +165,22 @@ func (l *EventLog) Range(start, end int) []Event {
 		return nil
 	}
 	result := make([]Event, end-start)
-	copy(result, l.events[start:end])
+	for i, e := range l.events[start:end] {
+		result[i] = cloneEvent(e)
+	}
 	return result
+}
+
+// Isolate the log from both callers and replayed graphs. Value implementations
+// must be the built-in JSON-like values or immutable.
+func cloneEvent(e Event) Event {
+	e.Attrs = cloneAttrs(e.Attrs)
+	if e.TxMeta != nil {
+		meta := make(map[string]string, len(e.TxMeta))
+		for k, v := range e.TxMeta {
+			meta[k] = v
+		}
+		e.TxMeta = meta
+	}
+	return e
 }

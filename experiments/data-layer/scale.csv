@@ -1,0 +1,7 @@
+case,N,candidates,seed_keys,post_members_in_keys,changed_keys,apply_p50_ms,full_select_p50_ms
+sparse,1000,2,3,20,3,4.514,1.026
+hot,1000,1,1,1000,1,3.115,0.930
+dense,1000,500,100,500,100,18.270,1.227
+sparse,10000,2,3,20,3,7.363,7.121
+hot,10000,1,1,10000,1,9.725,3.632
+dense,10000,5000,1000,5000,1000,131.482,7.634
